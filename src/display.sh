@@ -12,6 +12,7 @@ set -Eeuo pipefail
 : "${RENDERNODE:="/dev/dri/renderD128"}"
 : "${HELIOS_HOSTMEM:="4G"}"
 : "${HELIOS_BLOB_LIMIT:="4G"}"
+: "${override_vram_size:="4096"}" # RADV driconf VRAM override, in MiB
 
 # Sanitize variables
 VGA=$(strip "$VGA")
@@ -20,6 +21,7 @@ DISPLAY=$(strip "$DISPLAY")
 RENDERNODE=$(strip "$RENDERNODE")
 HELIOS_HOSTMEM=$(strip "$HELIOS_HOSTMEM")
 HELIOS_BLOB_LIMIT=$(strip "$HELIOS_BLOB_LIMIT")
+override_vram_size=$(strip "$override_vram_size")
 
 port=$(( VNC_PORT - 5900 ))
 [[ "$DISPLAY" == ":0" ]] && DISPLAY="web"
@@ -45,6 +47,29 @@ configureNvidiaGbmBackend() {
   mkdir -p "$backend_dir"
   ln -sfn "$allocator" "$backend_dir/nvidia-drm_gbm.so"
   export GBM_BACKENDS_PATH="$backend_dir"
+}
+
+# RADV's override_vram_size is a Mesa driconf debug option
+# (DRI_CONF_OVERRIDE_VRAM_SIZE, "Override the VRAM size advertised to the
+# application in MiB"), not a value Mesa reads from a bare environment
+# variable. xmlconfig.c only honors an env-var override for an option when a
+# matching <option> element is present in a parsed drirc file; with no such
+# declaration shipped in this image, exporting override_vram_size alone is a
+# no-op and RADV keeps reporting the host GPU's real VRAM. Write the
+# declaration here, at container start, so WinBoat's per-VM value actually
+# reaches RADV's VkPhysicalDeviceMemoryProperties report.
+configureVramOverride() {
+  mkdir -p /usr/share/drirc.d
+  cat > /usr/share/drirc.d/99-helios-vram-override.conf <<EOF
+<?xml version="1.0" standalone="yes"?>
+<driconf>
+    <device driver="radv">
+        <application name="Helios VRAM override">
+            <option name="override_vram_size" value="${override_vram_size}" />
+        </application>
+    </device>
+</driconf>
+EOF
 }
 
 case "${DISPLAY,,}" in
@@ -80,6 +105,10 @@ if enabled "$HELIOS"; then
     export VK_LOADER_DRIVERS_SELECT="nvidia*"
     configureNvidiaGbmBackend
   fi
+
+  # No-op on non-RADV hosts (the driconf entry is scoped to driver="radv"),
+  # so it's safe to always write this rather than branching on GPU vendor.
+  configureVramOverride
 
   DISPLAY_OPTS="-display egl-headless,rendernode=$RENDERNODE"
   if enabled "$HELIOS_BOOTSTRAP"; then

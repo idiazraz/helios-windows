@@ -20,6 +20,15 @@ devices:
   - /dev/dri/renderD128
 ```
 
+`override_vram_size` (MiB) controls what RADV reports as the host GPU's VRAM to
+the Venus/Vulkan context, via a driconf entry the entrypoint writes to
+`/usr/share/drirc.d/99-helios-vram-override.conf` at container start — Mesa
+only applies an env-var override for a driconf option when a matching
+`<option>` element exists in a parsed config file, so the bare environment
+variable has no effect on its own. This is RADV-specific (AMD hosts only) and
+is independent of `HELIOS_HOSTMEM`/`HELIOS_BLOB_LIMIT`, which size the actual
+QEMU blob memory pool.
+
 Hosts using NVIDIA's proprietary driver must install and configure NVIDIA
 Container Toolkit for Docker. Request the exact GPU backing the render node and
 enable the toolkit's Vulkan/OpenGL libraries in the same service:
